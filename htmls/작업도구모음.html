@@ -86,6 +86,45 @@
     border-radius: 4px;
     font-size: 0.85rem;
   }
+
+  .crm-btn {
+    margin-left: 12px; align-self: center; margin-bottom: 8px;
+    padding: 6px 12px; font-size: 0.82rem; font-weight: 600;
+    color: #3730a3; background: #e0e7ff; border: 1px solid #c7d2fe;
+    border-radius: 8px; cursor: pointer;
+  }
+  .crm-btn:hover { background: #4f46e5; color: #fff; }
+
+  .crm-overlay {
+    display: none; position: fixed; inset: 0; z-index: 1000;
+    background: rgba(0,0,0,0.4); align-items: center; justify-content: center;
+  }
+  .crm-overlay.show { display: flex; }
+  .crm-box {
+    background: #fff; width: min(560px, 92vw); max-height: 86vh;
+    border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 10px;
+    box-shadow: 0 20px 25px -5px rgba(0,0,0,0.15);
+  }
+  .crm-head { display: flex; justify-content: space-between; align-items: center; }
+  .crm-head h3 { margin: 0; font-size: 1.05rem; color: #111827; }
+  .crm-close { border: none; background: #ef4444; color: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .crm-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .crm-tools input[type=text] { flex: 1; min-width: 120px; }
+  .crm-box input[type=text] {
+    padding: 6px 8px; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 0.88rem; background: #fafafa;
+  }
+  .crm-small {
+    border: 1px solid #c7d2fe; background: #e0e7ff; color: #3730a3; border-radius: 6px;
+    padding: 5px 10px; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+  }
+  .crm-small.danger { border-color: #fca5a5; background: #fee2e2; color: #ef4444; }
+  .crm-list { overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 80px; }
+  .crm-row { display: flex; gap: 8px; align-items: center; padding: 5px 10px; border-bottom: 1px solid #f1f5f9; }
+  .crm-row:last-child { border-bottom: none; }
+  .crm-row .crm-name { flex: 1; font-size: 0.9rem; color: #1f2937; word-break: break-all; }
+  .crm-row input { width: 90px; text-align: center; }
+  .crm-empty { padding: 18px; text-align: center; color: #94a3b8; font-size: 0.88rem; }
+  .crm-foot { font-size: 0.75rem; color: #94a3b8; }
 </style>
 </head>
 <body>
@@ -94,6 +133,7 @@
     <div class="row" id="typeRow"></div>
     <div class="row">
       <div id="stageRow" style="display:flex; gap:6px;"></div>
+      <button type="button" class="crm-btn" id="crmOpen" title="캐릭터별 CR 저장값 보기/수정">📋 CR 저장값 관리</button>
       <div class="current-file" id="currentFile"></div>
     </div>
   </div>
@@ -105,6 +145,28 @@
       <div>이 파일(<code>작업도구모음.html</code>)이 나머지 6개 파일과 <b>같은 폴더</b>에 있는지 확인해주세요.</div>
     </div>
   </div>
+
+<div class="crm-overlay" id="crmOverlay">
+  <div class="crm-box" onclick="event.stopPropagation()">
+    <div class="crm-head">
+      <h3>캐릭터별 CR 저장값 <span id="crmCount" style="font-weight:400; color:#94a3b8; font-size:0.85rem;"></span></h3>
+      <button type="button" class="crm-close" id="crmClose">닫기 ✕</button>
+    </div>
+    <div class="crm-tools">
+      <input type="text" id="crmSearch" placeholder="캐릭터 검색">
+      <button type="button" class="crm-small" id="crmExport">내보내기</button>
+      <button type="button" class="crm-small" id="crmImportBtn">가져오기</button>
+      <input type="file" id="crmImportFile" accept="application/json,.json" style="display:none">
+    </div>
+    <div class="crm-tools">
+      <input type="text" id="crmNewName" placeholder="캐릭터 이름" style="flex:1;">
+      <input type="text" id="crmNewCR" placeholder="CR" style="width:80px; flex:none; text-align:center;">
+      <button type="button" class="crm-small" id="crmAdd">추가/수정</button>
+    </div>
+    <div class="crm-list" id="crmList"></div>
+    <div class="crm-foot">입력기에서 CR을 입력하면 자동으로 저장되고, 같은 캐릭터를 입력하면 이 값이 자동으로 채워집니다.</div>
+  </div>
+</div>
 
 <script>
   // 종류별 · 단계별 파일 매핑 (파일명은 절대 건드리지 않고 그대로 iframe으로 불러옴)
@@ -172,6 +234,150 @@
   frame.addEventListener('error', () => frameError.classList.add('show'));
 
   render();
+
+  // ===== 캐릭터별 CR 공유 저장소 =====
+  // 3개 입력기(iframe)가 postMessage 로 이 저장소를 함께 사용한다.
+  const CR_KEY = 'priconne_cr_map';
+
+  function crLoad() {
+    try {
+      const m = JSON.parse(localStorage.getItem(CR_KEY));
+      return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+    } catch (e) { return {}; }
+  }
+  function crSave(m) { try { localStorage.setItem(CR_KEY, JSON.stringify(m)); } catch (e) {} }
+  function crSendToFrame() {
+    try { frame.contentWindow.postMessage({ type: 'cr-map', map: crLoad() }, '*'); } catch (e) {}
+  }
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== frame.contentWindow) return;
+    const d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'cr-get') {
+      crSendToFrame();
+    } else if (d.type === 'cr-set') {
+      const name = String(d.name || '').trim();
+      const cr = String(d.cr == null ? '' : d.cr).trim();
+      if (!name || !cr || cr === '0') return;
+      const m = crLoad();
+      m[name] = cr;
+      crSave(m);
+      if (crOverlay.classList.contains('show')) crRender();
+    }
+  });
+  frame.addEventListener('load', crSendToFrame);
+
+  // --- 관리 창 ---
+  const crOverlay = document.getElementById('crmOverlay');
+  const crList = document.getElementById('crmList');
+  const crSearch = document.getElementById('crmSearch');
+
+  function crRender() {
+    const m = crLoad();
+    const q = crSearch.value.trim().toLowerCase();
+    const names = Object.keys(m).sort((a, b) => a.localeCompare(b, 'ko'));
+    document.getElementById('crmCount').textContent = '(' + names.length + '명)';
+    crList.innerHTML = '';
+    const shown = names.filter(n => !q || n.toLowerCase().includes(q));
+    if (shown.length === 0) {
+      const e = document.createElement('div');
+      e.className = 'crm-empty';
+      e.textContent = names.length ? '검색 결과가 없습니다.' : '저장된 CR 값이 없습니다. 입력기에서 CR을 입력하면 자동으로 쌓입니다.';
+      crList.appendChild(e);
+      return;
+    }
+    shown.forEach(name => {
+      const row = document.createElement('div');
+      row.className = 'crm-row';
+      const label = document.createElement('div');
+      label.className = 'crm-name';
+      label.textContent = name;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = m[name];
+      inp.addEventListener('change', () => {
+        const v = inp.value.trim();
+        const cur = crLoad();
+        if (!v || v === '0') { inp.value = cur[name] || ''; return; }
+        cur[name] = v;
+        crSave(cur);
+        crSendToFrame();
+      });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'crm-small danger';
+      del.textContent = '삭제';
+      del.addEventListener('click', () => {
+        const cur = crLoad();
+        delete cur[name];
+        crSave(cur);
+        crSendToFrame();
+        crRender();
+      });
+      row.append(label, inp, del);
+      crList.appendChild(row);
+    });
+  }
+
+  document.getElementById('crmOpen').addEventListener('click', () => {
+    crSearch.value = '';
+    crRender();
+    crOverlay.classList.add('show');
+  });
+  document.getElementById('crmClose').addEventListener('click', () => crOverlay.classList.remove('show'));
+  crOverlay.addEventListener('click', () => crOverlay.classList.remove('show'));
+  crSearch.addEventListener('input', crRender);
+
+  document.getElementById('crmAdd').addEventListener('click', () => {
+    const name = document.getElementById('crmNewName').value.trim();
+    const v = document.getElementById('crmNewCR').value.trim();
+    if (!name || !v || v === '0') { alert('캐릭터 이름과 CR 값을 입력해주세요. (0은 저장하지 않습니다)'); return; }
+    const m = crLoad();
+    m[name] = v;
+    crSave(m);
+    crSendToFrame();
+    document.getElementById('crmNewName').value = '';
+    document.getElementById('crmNewCR').value = '';
+    crRender();
+  });
+
+  document.getElementById('crmExport').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(crLoad(), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'cr_values.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  });
+
+  document.getElementById('crmImportBtn').addEventListener('click', () => document.getElementById('crmImportFile').click());
+  document.getElementById('crmImportFile').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('형식 오류');
+        const m = crLoad();
+        let n = 0;
+        Object.keys(data).forEach(k => {
+          const name = k.trim(), v = String(data[k] == null ? '' : data[k]).trim();
+          if (name && v && v !== '0') { m[name] = v; n++; }
+        });
+        crSave(m);
+        crSendToFrame();
+        crRender();
+        alert(n + '개의 CR 값을 가져왔습니다. (같은 이름은 덮어씀)');
+      } catch (err) {
+        alert('가져오기에 실패했습니다. 내보내기로 만든 JSON 파일인지 확인해주세요.');
+      }
+    };
+    reader.readAsText(file);
+  });
 </script>
 
 </body>

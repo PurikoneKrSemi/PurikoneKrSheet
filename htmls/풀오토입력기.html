@@ -1440,5 +1440,122 @@ function addSP(e) {
   }
 }
     </script>
+
+<script>
+/* ===== 캐릭터별 CR 자동 입력 (작업도구모음과 공유) =====
+   - 캐릭터 이름을 입력하면 저장된 CR 값을 자동으로 채웁니다.
+   - CR 칸을 직접 입력/수정하면 그 캐릭터의 CR 값으로 저장됩니다. (빈 값, 0 은 저장하지 않음)
+   - 작업도구모음 안에서 열면 3개 입력기가 같은 저장소를 공유합니다. */
+(function () {
+  const KEY = 'priconne_cr_map';
+  const inHub = window.parent && window.parent !== window;
+  let mem = {};
+
+  function readLocal() {
+    try {
+      const m = JSON.parse(localStorage.getItem(KEY));
+      return (m && typeof m === 'object' && !Array.isArray(m)) ? m : null;
+    } catch (e) { return null; }
+  }
+  function writeLocal(m) { try { localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) {} }
+  function current() { return readLocal() || mem; }
+  mem = current();
+
+  function post(msg) { if (inHub) { try { window.parent.postMessage(msg, '*'); } catch (e) {} } }
+
+  // 작업도구모음이 보내주는 최신 CR 목록을 받아 반영
+  window.addEventListener('message', function (ev) {
+    if (!inHub || ev.source !== window.parent) return;
+    const d = ev.data;
+    if (!d || d.type !== 'cr-map' || !d.map || typeof d.map !== 'object') return;
+    mem = d.map;
+    writeLocal(mem);
+  });
+  post({ type: 'cr-get' });
+
+  function getCR(name) {
+    const m = current();
+    return Object.prototype.hasOwnProperty.call(m, name) ? String(m[name]) : '';
+  }
+  function setCR(name, val) {
+    const m = Object.assign({}, current());
+    m[name] = val;
+    mem = m;
+    writeLocal(m);
+    post({ type: 'cr-set', name: name, cr: val });
+  }
+
+  function refreshView() {
+    if (document.getElementById('timeline-table') && typeof renderFinalPreview === 'function') renderFinalPreview();
+    else if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
+  }
+
+  function autofill(i) {
+    const n = document.getElementById('c' + i), c = document.getElementById('cr' + i);
+    if (!n || !c) return;
+    const name = n.value.trim();
+    const saved = name ? getCR(name) : '';
+    if (saved) {
+      c.value = saved;
+      c.dataset.crAuto = '1';
+      refreshView();
+    } else if (c.dataset.crAuto === '1') {
+      // 자동으로 채웠던 값인데 이름이 바뀌어 저장값이 없어진 경우 → 기본값으로 되돌림
+      c.value = c.defaultValue;
+      c.dataset.crAuto = '0';
+      refreshView();
+    }
+  }
+
+  function commitCR(i) {
+    const n = document.getElementById('c' + i), c = document.getElementById('cr' + i);
+    if (!n || !c) return;
+    const name = n.value.trim(), v = c.value.trim();
+    if (!name || !v || v === '0') return;
+    if (getCR(name) === v) return;
+    setCR(name, v);
+  }
+
+  for (let i = 1; i <= 5; i++) {
+    const n = document.getElementById('c' + i), c = document.getElementById('cr' + i);
+    if (!n || !c) continue;
+    n.addEventListener('input', function () { autofill(i); });
+    // 입력 중에는 저장하지 않고, CR 칸을 떠날 때(포커스 이동) 저장
+    c.addEventListener('input', function () { c.dataset.crAuto = '0'; });
+    c.addEventListener('blur', function () { commitCR(i); });
+  }
+
+  // CR 칸에 커서가 있는 채로 탭을 전환/닫아도 저장되도록
+  function flushFocused() {
+    const a = document.activeElement;
+    const m = a && /^cr([1-5])$/.exec(a.id);
+    if (m) commitCR(Number(m[1]));
+  }
+  window.addEventListener('pagehide', flushFocused);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flushFocused(); });
+
+  // 최근 캐릭터 태그 버튼으로 이름을 넣을 때도 자동 입력
+  if (typeof applyCharName === 'function' && typeof activeCharIndex !== 'undefined') {
+    const origApply = applyCharName;
+    window.applyCharName = function () {
+      const idx = activeCharIndex;
+      const r = origApply.apply(this, arguments);
+      autofill(idx);
+      return r;
+    };
+  }
+
+  // 'SP추가' 버튼은 값을 코드로 바꾸기 때문에 입력 이벤트를 직접 발생시켜 저장되게 함
+  if (typeof addSP === 'function') {
+    const origSP = addSP;
+    window.addSP = function () {
+      const r = origSP.apply(this, arguments);
+      const a = document.activeElement;
+      if (a && /^cr[1-5]$/.test(a.id)) a.dispatchEvent(new Event('input', { bubbles: true }));
+      return r;
+    };
+  }
+})();
+</script>
 </body>
 </html>
